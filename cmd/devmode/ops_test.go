@@ -3,6 +3,7 @@ package devmode
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -15,10 +16,16 @@ import (
 
 // fakeDev answers pvcontrol calls from canned data and records them.
 type fakeDev struct {
-	cmds      []string
-	manifests map[string]string
-	policies  string
-	notFound  map[string]bool // paths whose rm answers Not found
+	cmds []string
+	// dropOnReboot makes `devmode apply --reboot` end with the connection
+	// cut (exit code -1); the device then answers status after downPolls
+	// failed answers
+	dropOnReboot bool
+	downPolls    int
+	rebooted     bool
+	manifests    map[string]string
+	policies     string
+	notFound     map[string]bool // paths whose rm answers Not found
 	// ls, when set, answers `containers ls`; n counts the calls so far
 	ls      func(n int) string
 	lsCalls int
@@ -31,6 +38,14 @@ type fakeDev struct {
 func (f *fakeDev) Run(_ context.Context, c string, _ io.Reader, out, errw io.Writer) (int, error) {
 	f.cmds = append(f.cmds, c)
 	switch {
+	case strings.HasSuffix(c, " --reboot") && strings.HasPrefix(c, "pvcontrol devmode apply "):
+		f.rebooted = true
+		if f.dropOnReboot {
+			return -1, nil
+		}
+	case c == "pvcontrol devmode status" && f.rebooted && f.downPolls > 0:
+		f.downPolls--
+		return 255, errors.New("ssh: connection refused")
 	case c == "pvcontrol devmode status":
 		io.WriteString(out, `{"enabled":true,"active":true,"ready":true,"revision":"devmode/r/1","base":"1","containers":[{"name":"a"},{"name":"b"}]}`)
 	case c == "pvcontrol containers ls":
@@ -441,6 +456,7 @@ func TestApplyNoWaitAndReboot(t *testing.T) {
 	// a reboot does not wait: ls never shows a change and it still returns
 	f2 := &fakeDev{}
 	e2 := waitEnv(t, f2, 20*time.Millisecond)
+	e2.NoWait = true
 	e2.Yes = true
 	res, err = e2.Apply(context.Background(), []string{"b"}, false)
 	if err != nil || !res.Reboot || res.Containers[0].State != "rebooting" {
@@ -455,5 +471,76 @@ func TestPushSummaryWording(t *testing.T) {
 	out := b.String()
 	if !strings.Contains(out, "a: 1 pushed, 2 unchanged") || !strings.Contains(out, "b: 1 pushed, 2 image paths deleted, 0 unchanged") {
 		t.Errorf("%s", out)
+	}
+}
+
+func TestApplyRebootDropIsSuccessAndWaits(t *testing.T) {
+	f := &fakeDev{dropOnReboot: true, downPolls: 3}
+	e := waitEnv(t, f, time.Second)
+	e.RebootWait = 5 * time.Second
+	e.Yes = true
+	res, err := e.Apply(context.Background(), []string{"b"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Reboot || !res.Waited || f.downPolls != 0 || len(res.Restarted) != 1 || res.Restarted[0] != "b" {
+		t.Errorf("%+v downPolls=%d", res, f.downPolls)
+	}
+	var out bytes.Buffer
+	printRestarts(&out, &res)
+	if !strings.Contains(out.String(), "b: the device rebooted to restart it and is back in devmode") {
+		t.Errorf("%q", out.String())
+	}
+}
+
+func TestApplyRebootDropNoWait(t *testing.T) {
+	f := &fakeDev{dropOnReboot: true, downPolls: 3}
+	e, _ := newEnv(t, f) // NoWait
+	e.Yes = true
+	res, err := e.Apply(context.Background(), []string{"b"}, false)
+	if err != nil || !res.Reboot || res.Waited || f.downPolls != 3 {
+		t.Fatalf("%v %+v", err, res)
+	}
+	var out bytes.Buffer
+	printRestarts(&out, &res)
+	if !strings.Contains(out.String(), "b: the device reboots to restart it") {
+		t.Errorf("%q", out.String())
+	}
+}
+
+func TestApplyDropWithoutRebootIsError(t *testing.T) {
+	f := &fakeDev{}
+	f.ls = func(int) string { return f.policies }
+	e, _ := newEnv(t, f)
+	e.C = &Client{T: &dropDev{fakeDev: f}}
+	_, err := e.Apply(context.Background(), []string{"a"}, false)
+	if ee, ok := err.(*Error); !ok || ee.Kind != KindUnreachable {
+		t.Fatalf("want unreachable error, got %v", err)
+	}
+}
+
+// dropDev cuts the connection on every apply.
+type dropDev struct{ *fakeDev }
+
+func (d *dropDev) Run(ctx context.Context, c string, in io.Reader, out, errw io.Writer) (int, error) {
+	if strings.HasPrefix(c, "pvcontrol devmode apply ") {
+		return -1, nil
+	}
+	return d.fakeDev.Run(ctx, c, in, out, errw)
+}
+
+func TestSyncYesRebootSaysRestarted(t *testing.T) {
+	f := &fakeDev{dropOnReboot: true}
+	e, _ := newEnv(t, f)
+	e.Yes = true
+	put(t, e, "b", "f", "1")
+	res, err := e.Sync(context.Background(), []string{"b"}, false)
+	if err != nil || !res.Containers[0].Restarted || res.Apply == nil || !res.Apply.Reboot {
+		t.Fatalf("%v %+v", err, res)
+	}
+	var out bytes.Buffer
+	RestartResult{"b", res.Containers[0].Restarted, res.Containers[0].RestartNote}.print(&out, false)
+	if strings.Contains(out.String(), "not restarted") {
+		t.Errorf("%q", out.String())
 	}
 }

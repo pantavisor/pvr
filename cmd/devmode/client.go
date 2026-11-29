@@ -65,6 +65,10 @@ func (c *Client) pvcontrol(ctx context.Context, stdin io.Reader, w io.Writer, ar
 		return nil, errf(KindUnreachable, err.Error())
 	}
 	if code != 0 {
+		if code < 0 {
+			// the process ended without an exit code: the connection was cut
+			return nil, errf(KindUnreachable, "the connection to the device was lost during pvcontrol "+strings.Join(args, " "))
+		}
 		if code == 127 {
 			return nil, errf(KindGeneric, "pvcontrol not found on the device")
 		}

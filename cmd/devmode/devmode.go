@@ -375,11 +375,8 @@ func CommandDevmode() cli.Command {
 					for _, p := range r.Containers {
 						RestartResult{p.Container, p.Restarted, p.RestartNote}.print(w, env.NoRestart)
 					}
-					if r.Apply != nil && len(r.Apply.Restarted) > 0 {
+					if r.Apply != nil {
 						printRestarts(w, r.Apply)
-					}
-					if r.Apply != nil && r.Apply.Reboot {
-						fmt.Fprintf(w, "the device reboots now (needed for %s)\n", r.Apply.Rebooted)
 					}
 				}, nil
 			},
@@ -420,7 +417,8 @@ func CommandDevmode() cli.Command {
 				"'pvcontrol devmode apply <container> --reboot' runs after --yes or an interactive yes; otherwise exit code 13.\n" +
 				"A restart is waited for: before the request apply waits until the container is STARTED, after it until the container is STARTED\n" +
 				"again with a different pid or start time (poll 'pvcontrol containers ls' every second, --timeout default 90s, exit code 15 when it\n" +
-				"does not come back). A reboot does not wait. --no-wait returns right after the request.\n" +
+				"does not come back). A system container reboots the device: the lost connection is expected, and apply waits until devmode runs\n" +
+				"again (at least 180s). --no-wait returns right after the request.\n" +
 				"Without container names the containers found in ./devmode are applied.",
 			flags: func(fs *flag.FlagSet, o *options) {
 				transportFlags(fs, o)
@@ -434,12 +432,7 @@ func CommandDevmode() cli.Command {
 					return nil, nil, err
 				}
 				return r, func(w io.Writer) {
-					if len(r.Restarted) > 0 {
-						printRestarts(w, &r)
-					}
-					if r.Reboot {
-						fmt.Fprintf(w, "the device reboots now (needed for %s)\n", r.Rebooted)
-					}
+					printRestarts(w, &r)
 				}, nil
 			},
 		}),
@@ -746,6 +739,11 @@ func CommandDevmode() cli.Command {
 func printRestarts(w io.Writer, r *ApplyResult) {
 	for _, c := range r.Containers {
 		if c.State == "rebooting" {
+			if r.Waited {
+				fmt.Fprintf(w, "%s: the device rebooted to restart it and is back in devmode after %.1fs\n", c.Name, c.Seconds)
+			} else {
+				fmt.Fprintf(w, "%s: the device reboots to restart it (not waiting for it to come back)\n", c.Name)
+			}
 			continue
 		}
 		fmt.Fprintf(w, "%s: %s after %.1fs\n", c.Name, c.State, c.Seconds)

@@ -300,8 +300,9 @@ Rules:
   container (paths, types, deleted list) and stops before touching the device if
   anything is wrong. It prints one line per container, for example
   `pv-example-app: emptying devmode files, uploading 12 files, deleting 1 image file`,
-  then resets, uploads and deletes per container, and applies all containers
-  once its files are done restarts each app container. For a checkout it also
+  then resets, uploads and deletes per container. Once every container's files
+  are done it restarts each changed app container, like `apply` (a system
+  container only with `--yes`, which reboots the device). For a checkout it also
   deletes the checked-out paths gone from the folder and rewrites the index.
   Files that `pull` wrote unchanged from the image are not uploaded: the reset
   keeps the image, so `sync` sends only paths the index does not know, paths
@@ -355,10 +356,18 @@ Rules:
   different pid, start time or restart count, and prints how long it took. The
   same wait applies to the restart after `push`, `rm`, `sync` and `reset` and to `push --watch`.
   `--timeout` (default 90s) limits it; when the container does not come back the
-  exit code is 15. `--no-wait` returns right after the request. A reboot is never
-  waited for, because the connection drops.
+  exit code is 15. `--no-wait` returns right after the request. 
 - `apply` of a system container reboots the device. It asks first, or needs
-  `--yes`. Without a terminal and without `--yes` it exits with 13.
+  `--yes`. Without a terminal and without `--yes` it exits with 13. The
+  reboot cuts the connection, which pvr takes as the expected answer (exit
+  code 0), not a failure; a connection lost when no reboot was asked for is
+  still an error (exit code 10). pvr then waits until the device is back in
+  devmode, at least 180s (`--timeout` if longer), and prints
+  `pv-avahi: the device rebooted to restart it and is back in devmode after 41.2s`.
+  `--no-wait` returns right away with
+  `pv-avahi: the device reboots to restart it (not waiting for it to come back)`.
+  The JSON result lists the container in `restarted` and sets `reboot`, and
+  `waited` when pvr waited. `sync --yes` and `push --watch --yes` do the same.
 - `push --watch` waits 400 ms after the last change, pushes, then applies the
   containers that changed. System containers only reboot the device with `--yes`.
 
@@ -440,7 +449,7 @@ Every command takes `--json` and prints one document:
 
 `push --watch --json` prints one document per cycle. The `apply` result lists
 per container `{"name", "state", "seconds"}`: `state` is `STARTED`,
-`restart_requested` (with `--no-wait`) or `rebooting`.
+`restart_requested` (with `--no-wait`) or `rebooting` (a system container; the device reboots).
 
 The results of `push`, `rm` and `sync` carry `restarted` per container, and
 `restart_note` when a system container was not restarted. `reset` lists the same

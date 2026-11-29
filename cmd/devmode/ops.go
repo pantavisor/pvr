@@ -46,6 +46,8 @@ type Env struct {
 	NoRestart bool
 	// WaitTimeout is how long apply waits for a container (default 90s).
 	WaitTimeout time.Duration
+	// RebootWait overrides how long apply waits for a device reboot (tests).
+	RebootWait time.Duration
 	// Poll is the pause between two container checks (default 1s).
 	Poll time.Duration
 	// BusyBase is the first pause when the device is busy (default 1s, doubling
@@ -536,6 +538,8 @@ type ApplyResult struct {
 	// reboot restarts the others too.
 	Rebooted string `json:"rebooted,omitempty"`
 	Reboot   bool   `json:"reboot"`
+	// Waited is true when pvr waited for the device to be back in devmode.
+	Waited bool `json:"waited,omitempty"`
 }
 
 func (e *Env) confirm(prompt string) bool {
@@ -596,11 +600,29 @@ func (e *Env) Apply(ctx context.Context, names []string, allowReboot bool) (Appl
 			return res, errf(KindRebootNeeded, fmt.Sprintf("%s needs a device reboot; run again with --yes to allow it", strings.Join(system, ", ")))
 		}
 		e.progress("reboot the device for %s", strings.Join(system, ", "))
-		if err := e.C.Apply(ctx, system[0], true); err != nil {
+		t0 := time.Now()
+		// the reboot cuts the connection, so a lost connection is the expected answer
+		if err := e.C.Apply(ctx, system[0], true); err != nil && !connectionLost(err) {
 			return res, err
 		}
 		res.Reboot, res.Rebooted = true, system[0]
-		res.Containers = append(res.Containers, ApplyState{system[0], "rebooting", 0})
+		// the reboot restarts every container, so the others restart with it
+		for _, n := range system {
+			res.Restarted = append(res.Restarted, n)
+			res.Containers = append(res.Containers, ApplyState{n, "rebooting", 0})
+		}
+		if !e.NoWait {
+			if err := e.waitDevmode(ctx, true, e.rebootTimeout(), true); err != nil {
+				return res, err
+			}
+			res.Waited = true
+			secs := time.Since(t0).Seconds()
+			for i := range res.Containers {
+				if res.Containers[i].State == "rebooting" {
+					res.Containers[i].Seconds = secs
+				}
+			}
+		}
 	}
 	return res, nil
 }
@@ -952,6 +974,12 @@ func (e *Env) Sync(ctx context.Context, names []string, noApply bool) (SyncResul
 			return res, err
 		}
 		res.Apply = &ar
+		// the reboot restarted the system containers too
+		for i := range plans {
+			if ar.Reboot && ix2contains(rest, plans[i].Container) {
+				plans[i].Restarted, plans[i].RestartNote = true, rebootRestartNote
+			}
+		}
 	}
 	return res, nil
 }
