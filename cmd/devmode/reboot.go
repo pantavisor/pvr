@@ -28,7 +28,7 @@ const RebootWaitDefault = 180 * time.Second
 // waitDevmode polls the status until devmode runs (active) or stops (not
 // active). The device is unreachable while it reboots, so failures to ask are
 // not final until the timeout.
-func (e *Env) waitDevmode(ctx context.Context, active bool) error {
+func (e *Env) waitDevmode(ctx context.Context, active bool) (Status, error) {
 	deadline := time.Now().Add(e.timeout())
 	want := "devmode to stop"
 	if active {
@@ -41,10 +41,10 @@ func (e *Env) waitDevmode(ctx context.Context, active bool) error {
 		lastErr = err
 		if err == nil {
 			if active && st.Active && st.Ready {
-				return nil
+				return st, nil
 			}
 			if !active && !st.Active {
-				return nil
+				return st, nil
 			}
 		}
 		if time.Now().After(deadline) {
@@ -52,11 +52,11 @@ func (e *Env) waitDevmode(ctx context.Context, active bool) error {
 			if lastErr != nil {
 				msg += " (last error: " + lastErr.Error() + ")"
 			}
-			return errf(KindWaitTimeout, msg)
+			return Status{}, errf(KindWaitTimeout, msg)
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return Status{}, ctx.Err()
 		case <-time.After(e.poll()):
 		}
 	}
@@ -68,10 +68,18 @@ func (e *Env) EnterWait(ctx context.Context, base string, resume bool) (r EnterR
 	if err != nil || !r.Reboot || e.NoWait {
 		return r, false, err
 	}
-	if err := e.waitDevmode(ctx, true); err != nil {
+	st, err := e.waitDevmode(ctx, true)
+	if err != nil {
 		return r, false, err
 	}
 	r.Running = true
+	// a Hub answer that was still pending names no revision
+	if r.Revision == "" {
+		r.Revision = st.Revision
+	}
+	if r.Base == "" {
+		r.Base = st.Base
+	}
 	return r, true, nil
 }
 
@@ -83,5 +91,6 @@ func (e *Env) LeaveWait(ctx context.Context, rev string) (bool, error) {
 	if e.NoWait {
 		return false, nil
 	}
-	return true, e.waitDevmode(ctx, false)
+	_, err := e.waitDevmode(ctx, false)
+	return true, err
 }
