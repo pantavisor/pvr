@@ -174,13 +174,17 @@ func (h *HubBackend) Enter(ctx context.Context, base string, resume bool) (Enter
 	if err != nil {
 		return res, err
 	}
-	rebooted := boolean(r, "rebooted")
 	res.Revision = str(r, "on_device")
 	res.Base = str(r, "base")
-	res.Running = !rebooted
+	if boolean(r, "pending") {
+		// dev_begin gave up waiting; the answer then holds nothing but pending
+		res.Reboot = true
+		res.Resumed = resume
+		return res, nil
+	}
+	rebooted := boolean(r, "rebooted")
+	res.Running = true
 	res.Resumed = resume || !rebooted
-	// dev_begin waits for the device; it is only still rebooting when pending
-	res.Reboot = rebooted && boolean(r, "pending")
 	return res, nil
 }
 

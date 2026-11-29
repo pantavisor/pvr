@@ -733,3 +733,26 @@ func TestHubTree(t *testing.T) {
 		t.Errorf("unknown tool: %v", err)
 	}
 }
+
+func TestHubEnterAnswers(t *testing.T) {
+	f, h, _ := hubFixture(t)
+	ctx := context.Background()
+	cases := []struct {
+		name                     string
+		reply                    map[string]interface{}
+		resume                   bool
+		running, resumed, reboot bool
+	}{
+		{"pending", map[string]interface{}{"pending": true, "next": "wait_for_device"}, false, false, false, true},
+		{"pending resume", map[string]interface{}{"pending": true}, true, false, true, true},
+		{"back in devmode", map[string]interface{}{"base": "5", "on_device": "devmode/r/5", "rebooted": true}, false, true, false, false},
+		{"already there", map[string]interface{}{"base": "5", "on_device": "devmode/r/5", "rebooted": false}, false, true, true, false},
+	}
+	for _, c := range cases {
+		f.reply("dev_begin", c.reply)
+		r, err := h.Enter(ctx, "", c.resume)
+		if err != nil || r.Running != c.running || r.Resumed != c.resumed || r.Reboot != c.reboot {
+			t.Errorf("%s: %+v %v", c.name, r, err)
+		}
+	}
+}

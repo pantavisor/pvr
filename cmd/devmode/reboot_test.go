@@ -111,3 +111,30 @@ func TestLeaveWaitsUntilDevmodeStops(t *testing.T) {
 		t.Fatalf("waited=%v calls=%d err=%v", waited, d.calls, err)
 	}
 }
+
+// pendingDev answers enter like a Hub whose dev_begin gave up waiting.
+type pendingDev struct{ rebootDev }
+
+func (d *pendingDev) Enter(context.Context, string, bool) (EnterResult, error) {
+	d.enters++
+	return EnterResult{Reboot: true}, nil
+}
+
+func TestEnterWaitFillsRevisionFromStatus(t *testing.T) {
+	d := &pendingDev{rebootDev{status: []interface{}{
+		errors.New("not connected"),
+		Status{Enabled: true, Active: true, Ready: true, Revision: "devmode/l/1", Base: "5"},
+	}}}
+	r, waited, err := (&Env{C: d, Out: io.Discard, Err: io.Discard, Poll: time.Millisecond, WaitTimeout: 5 * time.Second}).EnterWait(context.Background(), "", false)
+	if err != nil || !waited || !r.Running || r.Revision != "devmode/l/1" || r.Base != "5" {
+		t.Fatalf("r=%+v waited=%v err=%v", r, waited, err)
+	}
+}
+
+func TestEnterWaitKeepsRevisionOfAnswer(t *testing.T) {
+	d := &rebootDev{reboot: true, status: []interface{}{Status{Active: true, Ready: true, Revision: "other", Base: "9"}}}
+	r, _, err := rebootEnv(d, time.Second).EnterWait(context.Background(), "", false)
+	if err != nil || r.Revision != "devmode/r/1" || r.Base != "1" {
+		t.Fatalf("r=%+v err=%v", r, err)
+	}
+}
