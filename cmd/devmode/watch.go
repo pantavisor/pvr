@@ -156,7 +156,9 @@ func (e *Env) cycle(ctx context.Context, batch []string) {
 		for _, n := range ar.Restarted {
 			fmt.Fprintf(w2, "restarted %s\n", n)
 		}
-		if ar.Reboot {
+		if ar.Reboot && ar.Waited {
+			fmt.Fprintf(w2, "device rebooted and is back in devmode\n")
+		} else if ar.Reboot {
 			fmt.Fprintf(w2, "device is rebooting; the watch stops until it is back\n")
 		}
 	})

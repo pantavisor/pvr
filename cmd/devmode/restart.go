@@ -75,6 +75,9 @@ func (b *batch) next(ctx context.Context) context.Context {
 	return b.e.opCtx(ctx, b.done >= b.total)
 }
 
+// rebootRestartNote marks a system container that a device reboot restarted.
+const rebootRestartNote = "restarted by a device reboot"
+
 func systemNote(container string) string {
 	return container + " is a system container: the change shows after it restarts, which reboots the device; restart it with pvr devmode apply <device> " + container + " --yes"
 }
@@ -147,6 +150,8 @@ func (e *Env) afterChange(ctx context.Context, n string, changed bool) (RestartR
 
 func (r RestartResult) print(w io.Writer, noRestart bool) {
 	switch {
+	case r.Restarted && r.Note == rebootRestartNote:
+		// the apply step prints the reboot line
 	case r.Restarted:
 		fmt.Fprintf(w, "%s: restarted\n", r.Container)
 	case r.Note != "":
