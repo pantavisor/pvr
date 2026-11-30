@@ -1,4 +1,30 @@
 
+<a name="062"></a>
+## [062](https://github.com/pantavisor/pvr/compare/061...062) (2026-11-29)
+
+### Docs
+
+* **artifact:** describe pvr artifact and pvr sdk
+* **devmode:** describe pvr devmode, its transports, exec, logs and pull
+
+### Feat
+
+* **artifact:** publish, list and remove account artifacts
+* **devmode:** enter and leave wait for the device
+* **devmode:** sync only the differences, batch over the Hub and retry when busy
+* **devmode:** restart changed app containers after push, rm, sync and reset
+* **devmode:** pull checks out a container with an index
+* **devmode:** add exec and logs
+* **devmode:** add the Hub backend with login
+* **devmode:** add the http backend
+* **devmode:** add pvr devmode with a pvcontrol backend
+* **sdk:** publish an SDK from its installer or descriptor file
+
+### Fix
+
+* **devmode:** wait for the device when entering devmode over the Hub
+
+
 <a name="061"></a>
 ## [061](https://github.com/pantavisor/pvr/compare/060...061) (2026-11-17)
 
