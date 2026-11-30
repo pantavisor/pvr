@@ -234,6 +234,19 @@ func Hardlink(dst, src string) error {
 	return ExecCommand(args[0], args[1:]...)
 }
 
+// ReplaceSymlink points the symlink link to target. Like the other file
+// helpers it runs a command instead of a syscall, so a fakeroot such as
+// pseudo sees the link removed: its database otherwise keeps the old inode,
+// and when a later file reuses that inode pseudo aborts.
+func ReplaceSymlink(target, link string) error {
+	ln, err := exec.LookPath(LN_CMD)
+	if err != nil {
+		return err
+	}
+	args := []string{ln, "-sfn", target, link}
+	return ExecCommand(args[0], args[1:]...)
+}
+
 func RenameFile(src string, dst string) (err error) {
 	err = Copy(dst, src)
 	if err != nil {
@@ -919,10 +932,7 @@ func ContainSymlinks(root string, rewritten map[string]ContainedSymlink) error {
 		if err != nil {
 			return err
 		}
-		if err := os.Remove(link); err != nil {
-			return err
-		}
-		if err := os.Symlink(relative, link); err != nil {
+		if err := ReplaceSymlink(relative, link); err != nil {
 			return err
 		}
 		rewritten[link] = ContainedSymlink{Original: target, Rewritten: relative}
@@ -991,10 +1001,7 @@ func RestoreSymlinks(rewritten map[string]ContainedSymlink) error {
 		if err != nil || target != s.Rewritten {
 			continue
 		}
-		if err := os.Remove(link); err != nil {
-			return err
-		}
-		if err := os.Symlink(s.Original, link); err != nil {
+		if err := ReplaceSymlink(s.Original, link); err != nil {
 			return err
 		}
 	}
