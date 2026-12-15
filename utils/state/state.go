@@ -17,10 +17,10 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 
 	jsonpatch "github.com/asac/json-patch"
-	gojose "github.com/go-jose/go-jose/v3"
 	"github.com/highercomve/jsondiff"
 	"github.com/pantavisor/pvr/utils/pvjson"
 
@@ -667,43 +667,53 @@ func selectPayload(stateBuf []byte, match *PvsMatch, stateMap PvrMap) (*PvsPartS
 	return &selection, nil
 }
 
-func getSigMatch(signature PvrMap) (*PvsMatch, error) {
-	if _, ok := signature["#spec"]; !ok {
+// ParseSignatureMatch reads the pvs include/exclude patterns a pvs@2 signature names
+// in its protected header. It only decodes that header, without handing the
+// JWS to a JOSE parser: the payload of a pvs signature is the state itself and
+// is detached, which a stock go-jose refuses to parse, and nothing here needs
+// the signature verified. Callers that must trust it verify it separately.
+func ParseSignatureMatch(signature PvrMap) (*PvsMatch, error) {
+	spec, ok := signature["#spec"]
+	if !ok {
 		return nil, errors.New("ERROR: pvs signature does not have a #spec element")
 	}
 
-	if signature["#spec"].(string) != "pvs@2" {
+	if specStr, _ := spec.(string); specStr != "pvs@2" {
 		return nil, errors.New("ERROR: pvs signature must be of #spec pvs@2")
 	}
 
-	buf, err := pvjson.Marshal(signature)
-	if err != nil {
-		return nil, err
+	protected, _ := signature["protected"].(string)
+	if protected == "" {
+		// general JWS JSON serialization: the first signature speaks for it
+		if sigs, ok := signature["signatures"].([]interface{}); ok && len(sigs) > 0 {
+			if first, ok := sigs[0].(map[string]interface{}); ok {
+				protected, _ = first["protected"].(string)
+			}
+		}
+	}
+	if protected == "" {
+		return nil, errors.New("ERROR: pvs signature has no protected header")
 	}
 
-	sig, err := gojose.ParseSigned(string(buf))
+	headerBuf, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(protected, "="))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("ERROR: pvs signature protected header is not base64url: %w", err)
 	}
 
-	header := sig.Signatures[0].Protected
-	pvsHeader := header.ExtraHeaders[gojose.HeaderKey("pvs")]
-
-	jsonBuf, err := pvjson.Marshal(pvsHeader, pvjson.MarshalOptions{Compact: true})
-	if err != nil {
+	var header struct {
+		Pvs *PvsMatch `json:"pvs"`
+	}
+	if err := pvjson.Unmarshal(headerBuf, &header); err != nil {
 		return nil, err
 	}
-
-	var match *PvsMatch
-	err = pvjson.Unmarshal(jsonBuf, &match)
-	if err != nil {
-		return nil, err
+	if header.Pvs == nil {
+		return nil, errors.New("ERROR: pvs signature protected header has no pvs element")
 	}
-	return match, nil
+	return header.Pvs, nil
 }
 
 func getSigSummary(stateBuf []byte, stateMap PvrMap, signature PvrMap) (*JwsVerifySummary, error) {
-	match, err := getSigMatch(signature)
+	match, err := ParseSignatureMatch(signature)
 	if err != nil {
 		return nil, err
 	}
@@ -737,3 +747,29 @@ var (
 	_ = appendToSignedExpression
 	_ = someValid
 )
+
+// SignatureCoverage reports which keys of state the pvs@2 signature stored
+// under sigKey protects and which its exclude patterns leave out, selected the
+// way a device selects them. It does not verify the signature itself.
+func SignatureCoverage(state PvrMap, sigKey string) (protected, excluded []string, err error) {
+	signature, ok := state[sigKey].(map[string]interface{})
+	if !ok {
+		return nil, nil, fmt.Errorf("%s is not a signature of this state", sigKey)
+	}
+
+	stateBuf, err := pvjson.Marshal(state, pvjson.MarshalOptions{Compact: true})
+	if err != nil {
+		return nil, nil, err
+	}
+
+	summary, err := getSigSummary(stateBuf, state, signature)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	protected = append([]string{}, summary.Protected...)
+	excluded = append([]string{}, summary.Excluded...)
+	sort.Strings(protected)
+	sort.Strings(excluded)
+	return protected, excluded, nil
+}

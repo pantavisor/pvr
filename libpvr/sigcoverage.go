@@ -13,35 +13,11 @@
 //	limitations under the License.
 package libpvr
 
-import (
-	"fmt"
-	"sort"
-
-	"github.com/pantavisor/pvr/utils/pvjson"
-)
+import pvrstate "github.com/pantavisor/pvr/utils/state"
 
 // SignatureCoverage reports which keys of state the pvs@2 signature stored
 // under sigKey protects and which its exclude patterns leave out, selected the
 // way a device selects them. It does not verify the signature itself.
 func SignatureCoverage(state PvrMap, sigKey string) (protected, excluded []string, err error) {
-	signature, ok := state[sigKey].(map[string]interface{})
-	if !ok {
-		return nil, nil, fmt.Errorf("%s is not a signature of this state", sigKey)
-	}
-
-	stateBuf, err := pvjson.Marshal(state, pvjson.MarshalOptions{Compact: true})
-	if err != nil {
-		return nil, nil, err
-	}
-
-	summary, err := getSigSummary(stateBuf, state, signature)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	protected = append([]string{}, summary.Protected...)
-	excluded = append([]string{}, summary.Excluded...)
-	sort.Strings(protected)
-	sort.Strings(excluded)
-	return protected, excluded, nil
+	return pvrstate.SignatureCoverage(state, sigKey)
 }

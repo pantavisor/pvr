@@ -38,6 +38,7 @@ import (
 	gojose "github.com/go-jose/go-jose/v3"
 	"github.com/go-resty/resty"
 	"github.com/pantavisor/pvr/utils/pvjson"
+	"github.com/pantavisor/pvr/utils/state"
 )
 
 type PvsMatch struct {
@@ -771,58 +772,13 @@ func (p *Pvr) JwsVerifyPvs(keyPath string, caCerts string, pvsPath string, inclu
 	return &summary, nil
 }
 
-// getSigMatch reads the pvs include/exclude patterns a pvs@2 signature names
-// in its protected header. It only decodes that header, without handing the
-// JWS to a JOSE parser: the payload of a pvs signature is the state itself and
-// is detached, which a stock go-jose refuses to parse, and nothing here needs
-// the signature verified. Callers that must trust it verify it separately.
-func getSigMatch(signature PvrMap) (*PvsMatch, error) {
-	spec, ok := signature["#spec"]
-	if !ok {
-		return nil, errors.New("ERROR: pvs signature does not have a #spec element")
-	}
-
-	if specStr, _ := spec.(string); specStr != "pvs@2" {
-		return nil, errors.New("ERROR: pvs signature must be of #spec pvs@2")
-	}
-
-	protected, _ := signature["protected"].(string)
-	if protected == "" {
-		// general JWS JSON serialization: the first signature speaks for it
-		if sigs, ok := signature["signatures"].([]interface{}); ok && len(sigs) > 0 {
-			if first, ok := sigs[0].(map[string]interface{}); ok {
-				protected, _ = first["protected"].(string)
-			}
-		}
-	}
-	if protected == "" {
-		return nil, errors.New("ERROR: pvs signature has no protected header")
-	}
-
-	headerBuf, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(protected, "="))
-	if err != nil {
-		return nil, fmt.Errorf("ERROR: pvs signature protected header is not base64url: %w", err)
-	}
-
-	var header struct {
-		Pvs *PvsMatch `json:"pvs"`
-	}
-	if err := pvjson.Unmarshal(headerBuf, &header); err != nil {
-		return nil, err
-	}
-	if header.Pvs == nil {
-		return nil, errors.New("ERROR: pvs signature protected header has no pvs element")
-	}
-	return header.Pvs, nil
-}
-
 func getSigSummary(stateBuf []byte, stateMap PvrMap, signature PvrMap) (*JwsVerifySummary, error) {
-	match, err := getSigMatch(signature)
+	match, err := state.ParseSignatureMatch(signature)
 	if err != nil {
 		return nil, err
 	}
 
-	selection, err := selectPayload(stateBuf, match, stateMap)
+	selection, err := selectPayload(stateBuf, (*PvsMatch)(match), stateMap)
 	if err != nil {
 		return nil, err
 	}
